@@ -8,21 +8,22 @@ export function h(tag, props = {}, ...kids) {
     else if (k === 'value' || k === 'disabled' || k === 'selected') el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  const append = (kid) => {
-    if (kid == null || kid === false) return;
-    if (Array.isArray(kid)) return kid.forEach(append);
-    el.appendChild(
-      typeof kid === 'object' && typeof kid.nodeType === 'number'
-        ? kid
-        : document.createTextNode(String(kid))
-    );
-  };
-  kids.forEach(append);
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
   return el;
 }
 
 export const mount = (...nodes) => {
-  document.getElementById('app').replaceChildren(...nodes);
+  const children = [];
+  const append = (node) => {
+    if (node == null || node === false) return;
+    if (Array.isArray(node)) return node.forEach(append);
+    children.push(node);
+  };
+  nodes.forEach(append);
+  document.getElementById('app').replaceChildren(...children);
   window.scrollTo(0, 0);
 };
 
