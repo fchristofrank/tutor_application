@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">My Reviews</string>
+    <string name="title_activity_main">My Reviews</string>
+    <string name="package_name">com.franklin.student</string>
+    <string name="custom_url_scheme">com.franklin.student</string>
+</resources>

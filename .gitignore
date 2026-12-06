@@ -1,0 +1,10 @@
+node_modules/
+.env
+dist/
+*.keystore
+*.jks
+android/app/build/
+android/.gradle/
+__pycache__/
+.venv/
+admin/downloads/

@@ -1,0 +1,50 @@
+name: Build APKs
+
+on:
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+  push:
+    branches: [main]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [tutor_app, student_app]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.app }}/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Installs the SDK command-line tools and accepts licences.
+      - uses: android-actions/setup-android@v3
+
+      - run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      # Optional: set a repository secret/variable API_BASE_URL to override apiBaseUrl without editing config.js.
+      - name: Override API URL (optional)
+        if: ${{ vars.API_BASE_URL != '' }}
+        working-directory: ${{ matrix.app }}
+        run: sed -i "s#apiBaseUrl: '[^']*'#apiBaseUrl: '${{ vars.API_BASE_URL }}'#" src/config.js
+
+      - name: Install, build, assemble
+        working-directory: ${{ matrix.app }}
+        run: |
+          npm ci
+          npm run apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-apk
+          path: dist/*.apk
+          if-no-files-found: error
