@@ -12,7 +12,7 @@ import sys
 import bcrypt
 from pymongo import ReturnDocument
 
-from common import get_collection
+from common import get_collections
 
 SEED_KEY = "tutor-review-demo-v1"
 DEMO_PASSWORD = "DemoPass123!"
@@ -34,43 +34,47 @@ def review_rows(weeks: list[str]) -> list[dict]:
         {
             "seedId": "draft-ravi",
             "week": this_week,
+            "studentUsername": "demo_ravi",
             "studentName": "Ravi Kumar",
             "student": "student-ravi",
-            "className": "Mathematics",
+            "className": "8",
             "text": "Good work explaining your method. Check each calculation carefully before handing in.",
             "status": "draft",
         },
         {
             "seedId": "draft-asha",
             "week": this_week,
+            "studentUsername": "demo_asha",
             "studentName": "Asha Patel",
             "student": "student-asha",
-            "className": "Science",
+            "className": "12",
             "text": "You made a thoughtful observation. Next time, include the evidence that supports your answer.",
             "status": "draft",
         },
         {
             "seedId": "draft-unassigned",
             "week": this_week,
+            "studentUsername": "mina_shah",
             "studentName": "Mina Shah",
             "student": None,
-            "className": "English",
+            "className": "8",
             "text": "Your ideas are clear. Add more detail to support your main point.",
             "status": "draft",
         },
     ]
 
     published = (
-        ("student-ravi", "Ravi Kumar", "Mathematics", "You showed steady progress this week. Keep practising the word problems."),
-        ("student-asha", "Asha Patel", "Science", "Excellent teamwork during the experiment. Your notes were clear and complete."),
-        ("student-leo", "Leo Martin", "English", "A strong story with an engaging beginning. Review punctuation in your final draft."),
+        ("student-ravi", "demo_ravi", "Ravi Kumar", "8", "You showed steady progress this week. Keep practising the word problems."),
+        ("student-asha", "demo_asha", "Asha Patel", "12", "Excellent teamwork during the experiment. Your notes were clear and complete."),
+        ("student-leo", "demo_leo", "Leo Martin", "8", "A strong story with an engaging beginning. Review punctuation in your final draft."),
     )
     for week_index, week in enumerate(older_weeks, start=1):
-        for student, name, class_name, text in published:
+        for student, username, name, class_name, text in published:
             rows.append(
                 {
                     "seedId": f"published-{student}-week-{week_index}",
                     "week": week,
+                    "studentUsername": username,
                     "studentName": name,
                     "student": student,
                     "className": class_name,
@@ -88,13 +92,12 @@ def main() -> int:
     if not args.confirm:
         ap.error("database writes require --confirm")
 
-    col = get_collection()
+    cols = get_collections()
     now = dt.datetime.now(dt.timezone.utc)
-    users_by_seed = {user["seedId"]: user for user in USERS}
 
     for user in USERS:
-        existing = col.find_one(
-            {"kind": "user", "username": user["username"]},
+        existing = cols["login"].find_one(
+            {"username": user["username"]},
             {"seedKey": 1, "seedId": 1},
         )
         if existing and (
@@ -107,8 +110,8 @@ def main() -> int:
 
     user_ids = {}
     for user in USERS:
-        doc = col.find_one_and_update(
-            {"kind": "user", "seedKey": SEED_KEY, "seedId": user["seedId"]},
+        doc = cols["login"].find_one_and_update(
+            {"seedKey": SEED_KEY, "seedId": user["seedId"]},
             {
                 "$set": {
                     **user,
@@ -116,7 +119,7 @@ def main() -> int:
                     "tokenVersion": 0,
                     "updatedAt": now,
                 },
-                "$setOnInsert": {"kind": "user", "seedKey": SEED_KEY, "createdAt": now},
+                "$setOnInsert": {"seedKey": SEED_KEY, "createdAt": now},
             },
             upsert=True,
             return_document=ReturnDocument.AFTER,
@@ -129,9 +132,9 @@ def main() -> int:
     for row in rows:
         student_id = user_ids[row["student"]] if row["student"] else None
         fields = {
-            "kind": "review",
             "tutorId": user_ids["tutor"],
             "week": row["week"],
+            "studentUsername": row["studentUsername"],
             "studentName": row["studentName"],
             "className": row["className"],
             "text": row["text"],
@@ -142,8 +145,8 @@ def main() -> int:
         }
         if row["status"] == "published":
             fields["publishedAt"] = now
-        col.update_one(
-            {"kind": "review", "seedKey": SEED_KEY, "seedId": row["seedId"]},
+        cols["student"].update_one(
+            {"seedKey": SEED_KEY, "seedId": row["seedId"]},
             {
                 "$set": fields,
                 "$setOnInsert": {"seedKey": SEED_KEY, "seedId": row["seedId"], "createdAt": now},

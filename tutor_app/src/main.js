@@ -246,6 +246,7 @@ async function weekScreen(week) {
   }
   const drafts = weekCache.reviews.filter((r) => r.status === 'draft');
   const needStudent = drafts.filter((r) => !r.studentUserId).length;
+  const needClass = drafts.filter((r) => !r.className?.trim()).length;
   const msg = h('div');
 
   const publish = async () => {
@@ -271,13 +272,16 @@ async function weekScreen(week) {
       'No reviews here yet. If you sent photos, the computer reads them on Friday. Or add a review yourself below.'),
     needStudent > 0 && h('div', { class: 'info-box' },
       `${plural(needStudent, 'review')} still need a student chosen. Tap the review marked "Choose student".`),
+    needClass > 0 && h('div', { class: 'info-box' },
+      `${plural(needClass, 'review')} still need a class or grade. Tap the review marked "Add class".`),
     weekCache.reviews.map((r) =>
       h('div', { class: 'card tap', onclick: () => go(`#/edit/${week}/${r.id}`) },
-        h('div', { class: 'name' }, r.studentName),
-        h('div', { class: 'muted' }, r.className || 'No class'),
+        h('div', { class: 'name' }, r.studentUsername || r.studentName),
+        h('div', { class: 'muted' }, r.className ? `Class ${r.className}` : 'No class'),
         h('div', { class: 'preview' }, r.text),
         r.status === 'published' ? h('span', { class: 'chip chip-ok' }, 'Sent ✔') : h('span', { class: 'chip chip-draft' }, 'Not sent yet'),
-        !r.studentUserId && h('span', { class: 'chip chip-warn' }, 'Choose student'))),
+        !r.studentUserId && h('span', { class: 'chip chip-warn' }, 'Choose student'),
+        !r.className?.trim() && h('span', { class: 'chip chip-warn' }, 'Add class'))),
     h('button', { class: 'btn', onclick: () => go(`#/edit/${week}/new`) }, '＋ Add a review I missed'),
     msg,
     drafts.length > 0 && h('button', { class: 'btn btn-primary', onclick: publish }, `Send ${plural(drafts.length, 'review')} to students`)
@@ -293,18 +297,22 @@ async function editScreen(week, id) {
       return mount(topbar('Review', back), errorBox(e.message), h('button', { class: 'btn btn-primary', onclick: () => editScreen(week, id) }, 'Try again'));
     }
   }
-  const r = isNew ? { studentName: '', className: '', text: '', studentUserId: '' } : weekCache.reviews.find((x) => x.id === id);
+  const r = isNew ? { studentUsername: '', className: '', text: '', studentUserId: '' } : weekCache.reviews.find((x) => x.id === id);
   if (!r) return go(back);
 
-  const name = h('input', { id: 'n', value: r.studentName, autocapitalize: 'words' });
+  const username = h('input', { id: 'n', value: r.studentUsername || '', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
   const cls = h('input', { id: 'c', value: r.className });
   const acct = h('select', { id: 'a' },
     h('option', { value: '' }, '— Choose student —'),
-    weekCache.students.map((s) => h('option', { value: s.id, selected: s.id === r.studentUserId }, s.name)));
+    weekCache.students.map((s) => h('option', { value: s.id, selected: s.id === r.studentUserId }, `${s.name} (@${s.username})`)));
+  acct.addEventListener('change', () => {
+    const selected = weekCache.students.find((s) => s.id === acct.value);
+    if (selected) username.value = selected.username;
+  });
   const text = h('textarea', { id: 't' }, r.text);
   text.value = r.text;
   const msg = h('div');
-  const body = () => ({ week, studentName: name.value, className: cls.value, text: text.value, studentUserId: acct.value || null });
+  const body = () => ({ week, studentUsername: username.value, className: cls.value, text: text.value, studentUserId: acct.value || null });
 
   const save = async () => {
     msg.replaceChildren();
@@ -322,7 +330,7 @@ async function editScreen(week, id) {
   };
   const del = async () => {
     const ok = await confirmDialog({
-      title: 'Delete this review?', message: `${r.studentName}'s review will be removed for good.`,
+      title: 'Delete this review?', message: `${r.studentUsername || 'This student'}'s review will be removed for good.`,
       yes: 'Yes, delete it', no: 'No, keep it', danger: true });
     if (!ok) return;
     try { await api.deleteReview(id); weekCache.week = null; toast('Deleted'); go(back); }
@@ -332,8 +340,8 @@ async function editScreen(week, id) {
 
   mount(
     topbar(isNew ? 'New review' : 'Check review', back),
-    h('label', { for: 'n' }, 'Student name'), name,
-    h('label', { for: 'c' }, 'Class'), cls,
+    h('label', { for: 'n' }, 'Student username (as written on the sheet)'), username,
+    h('label', { for: 'c' }, 'Class / grade (for example 8 or 12)'), cls,
     h('label', { for: 'a' }, 'Student account (who will see it)'), acct,
     h('label', { for: 't' }, 'Review'), text,
     msg,

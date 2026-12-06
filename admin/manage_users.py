@@ -6,7 +6,8 @@
   python manage_users.py list
 
 Leave out --password to get a generated one (printed once). The student's --name should be
-spelled as the tutor writes it on the sheets: drafts are matched to accounts by exact name.
+used as the student's display name. The username is the identifier the tutor writes on review
+sheets; OCR matches reviews to student logins by that username.
 Resetting a password also logs that user out of every phone.
 """
 import argparse
@@ -18,7 +19,7 @@ import sys
 import bcrypt
 import pymongo.errors
 
-from common import get_collection
+from common import get_collections
 
 # No 0/O/1/l/I so a password read aloud over the phone is not misheard.
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -46,9 +47,9 @@ def main() -> int:
     sub.add_parser("list")
     args = ap.parse_args()
 
-    col = get_collection()
+    col = get_collections()["login"]
     if args.cmd == "list":
-        for u in col.find({"kind": "user"}).sort([("role", 1), ("username", 1)]):
+        for u in col.find({}).sort([("role", 1), ("username", 1)]):
             print(f"{u['role']:8} {u['username']:20} {u.get('displayName', '')}")
         return 0
 
@@ -61,7 +62,6 @@ def main() -> int:
         try:
             col.insert_one(
                 {
-                    "kind": "user",
                     "username": username,
                     "displayName": args.name.strip(),
                     "role": args.role,
@@ -75,7 +75,7 @@ def main() -> int:
         print(f"Created {args.role} '{username}'. Password: {pw}")
     else:
         res = col.update_one(
-            {"kind": "user", "username": username},
+            {"username": username},
             {"$set": {"passwordHash": hash_pw(pw)}, "$inc": {"tokenVersion": 1}},
         )
         if not res.matched_count:

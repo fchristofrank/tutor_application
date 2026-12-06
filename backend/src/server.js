@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { Binary, ObjectId } from 'mongodb';
-import { connect, collection } from './db.js';
+import { connect, collections } from './db.js';
 
 const { JWT_SECRET, PORT = 3000, JWT_EXPIRES = '30d', TRUST_PROXY = '1', MAX_UPLOAD_MB = '8' } = process.env;
 if (!JWT_SECRET || JWT_SECRET === 'change-me') {
@@ -36,7 +36,8 @@ const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const publicReview = (d) => ({
   id: String(d._id),
   week: d.week,
-  studentName: d.studentName,
+  studentUsername: d.studentUsername,
+  studentName: d.studentName || d.studentUsername,
   className: d.className || '',
   text: d.text,
   studentUserId: d.studentUserId ? String(d.studentUserId) : null,
@@ -55,7 +56,7 @@ const auth = (role) =>
     } catch {
       return fail(res, 401, 'AUTH', 'Please log in again.');
     }
-    const user = await collection().findOne({ _id: oid(payload.sub), kind: 'user' });
+    const user = await collections().login.findOne({ _id: oid(payload.sub) });
     // tokenVersion changes whenever the admin resets a password, which logs the old phone out.
     if (!user || (user.tokenVersion || 0) !== (payload.tv || 0)) {
       return fail(res, 401, 'AUTH', 'Please log in again.');
@@ -82,7 +83,7 @@ app.post(
   wrap(async (req, res) => {
     const username = clean(req.body?.username, 60).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const user = username && (await collection().findOne({ kind: 'user', username }));
+    const user = username && (await collections().login.findOne({ username }));
     // Always run bcrypt so response time does not reveal whether the username exists.
     const hash = user?.passwordHash || '$2b$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali';
     const ok = await bcrypt.compare(password, hash);
@@ -119,12 +120,11 @@ tutor.post(
     if (!/^image\/(jpeg|png|webp)$/.test(req.file.mimetype)) {
       return fail(res, 400, 'TYPE', 'Only photos can be sent.');
     }
-    const col = collection();
-    const existing = await col.findOne({ kind: 'image', tutorId: req.user.id, clientId }, { projection: { _id: 1 } });
+    const col = collections().tutor;
+    const existing = await col.findOne({ tutorId: req.user.id, clientId }, { projection: { _id: 1 } });
     if (existing) return res.json({ ok: true, duplicate: true });
     try {
       await col.insertOne({
-        kind: 'image',
         tutorId: req.user.id,
         clientId,
         week,
@@ -146,17 +146,24 @@ tutor.post(
 tutor.get(
   '/summary',
   wrap(async (req, res) => {
-    const rows = await collection()
-      .aggregate([
-        { $match: { kind: { $in: ['image', 'review'] }, tutorId: req.user.id } },
-        { $group: { _id: { week: '$week', kind: '$kind', status: '$status' }, n: { $sum: 1 } } },
-      ])
-      .toArray();
+    const { student, tutor: tutorPhotos } = collections();
+    const [photoRows, reviewRows] = await Promise.all([
+      tutorPhotos.aggregate([
+        { $match: { tutorId: req.user.id, status: 'pending' } },
+        { $group: { _id: '$week', n: { $sum: 1 } } },
+      ]).toArray(),
+      student.aggregate([
+        { $match: { tutorId: req.user.id } },
+        { $group: { _id: { week: '$week', status: '$status' }, n: { $sum: 1 } } },
+      ]).toArray(),
+    ]);
     const weeks = {};
-    for (const r of rows) {
+    for (const r of photoRows) {
+      (weeks[r._id] ||= { week: r._id, photosWaiting: 0, drafts: 0, published: 0 }).photosWaiting += r.n;
+    }
+    for (const r of reviewRows) {
       const w = (weeks[r._id.week] ||= { week: r._id.week, photosWaiting: 0, drafts: 0, published: 0 });
-      if (r._id.kind === 'image') w.photosWaiting += r.n;
-      else if (r._id.status === 'published') w.published += r.n;
+      if (r._id.status === 'published') w.published += r.n;
       else w.drafts += r.n;
     }
     res.json({ weeks: Object.values(weeks).sort((a, b) => b.week.localeCompare(a.week)) });
@@ -166,11 +173,11 @@ tutor.get(
 tutor.get(
   '/students',
   wrap(async (req, res) => {
-    const list = await collection()
-      .find({ kind: 'user', role: 'student' }, { projection: { displayName: 1, username: 1 } })
+    const list = await collections().login
+      .find({ role: 'student' }, { projection: { displayName: 1, username: 1 } })
       .sort({ displayName: 1 })
       .toArray();
-    res.json({ students: list.map((u) => ({ id: String(u._id), name: u.displayName || u.username })) });
+    res.json({ students: list.map((u) => ({ id: String(u._id), name: u.displayName || u.username, username: u.username })) });
   })
 );
 
@@ -179,27 +186,35 @@ tutor.get(
   wrap(async (req, res) => {
     const week = clean(req.query.week, 10);
     if (!WEEK_RE.test(week)) return fail(res, 400, 'WEEK', 'Please choose a week.');
-    const docs = await collection()
-      .find({ kind: 'review', tutorId: req.user.id, week })
-      .sort({ studentName: 1, _id: 1 })
+    const docs = await collections().student
+      .find({ tutorId: req.user.id, week })
+      .sort({ studentUsername: 1, _id: 1 })
       .toArray();
     res.json({ reviews: docs.map(publicReview) });
   })
 );
 
 async function readReviewBody(body, res) {
-  const studentName = clean(body?.studentName, 80);
+  let studentUsername = clean(body?.studentUsername || body?.studentName, 60).toLowerCase();
   const text = clean(body?.text, 5000);
-  if (!studentName) return void fail(res, 400, 'NAME', 'Please type the student name.');
+  const className = clean(body?.className, 60);
+  if (!className) return void fail(res, 400, 'CLASS', 'Please type the student class or grade.');
   if (!text) return void fail(res, 400, 'TEXT', 'The review is empty. Please type something.');
   let studentUserId = null;
+  let studentName = studentUsername;
   if (body?.studentUserId) {
     const id = oid(body.studentUserId);
-    const stu = id && (await collection().findOne({ _id: id, kind: 'user', role: 'student' }, { projection: { _id: 1 } }));
+    const stu = id && (await collections().login.findOne({ _id: id, role: 'student' }, { projection: { _id: 1, username: 1, displayName: 1 } }));
     if (!stu) return void fail(res, 400, 'STUDENT', 'That student account was not found.');
+    if (studentUsername && studentUsername !== stu.username) {
+      return void fail(res, 400, 'STUDENT', 'The username does not match the selected student account.');
+    }
     studentUserId = stu._id;
+    studentUsername = stu.username;
+    studentName = stu.displayName || stu.username;
   }
-  return { studentName, className: clean(body?.className, 60), text, studentUserId };
+  if (!studentUsername) return void fail(res, 400, 'USERNAME', 'Please type the student username.');
+  return { studentUsername, studentName, className, text, studentUserId };
 }
 
 tutor.post(
@@ -209,8 +224,8 @@ tutor.post(
     if (!WEEK_RE.test(week)) return fail(res, 400, 'WEEK', 'Please choose a week.');
     const fields = await readReviewBody(req.body, res);
     if (!fields) return;
-    const doc = { kind: 'review', tutorId: req.user.id, week, status: 'draft', source: 'manual', createdAt: new Date(), ...fields };
-    const r = await collection().insertOne(doc);
+    const doc = { tutorId: req.user.id, week, status: 'draft', source: 'manual', createdAt: new Date(), ...fields };
+    const r = await collections().student.insertOne(doc);
     res.status(201).json({ review: publicReview({ ...doc, _id: r.insertedId }) });
   })
 );
@@ -222,8 +237,8 @@ tutor.put(
     if (!id) return fail(res, 404, 'NOT_FOUND', 'Review not found.');
     const fields = await readReviewBody(req.body, res);
     if (!fields) return;
-    const r = await collection().findOneAndUpdate(
-      { _id: id, kind: 'review', tutorId: req.user.id },
+    const r = await collections().student.findOneAndUpdate(
+      { _id: id, tutorId: req.user.id },
       { $set: { ...fields, editedAt: new Date() } },
       { returnDocument: 'after' }
     );
@@ -236,7 +251,7 @@ tutor.delete(
   '/reviews/:id',
   wrap(async (req, res) => {
     const id = oid(req.params.id);
-    const r = id && (await collection().deleteOne({ _id: id, kind: 'review', tutorId: req.user.id }));
+    const r = id && (await collections().student.deleteOne({ _id: id, tutorId: req.user.id }));
     if (!r?.deletedCount) return fail(res, 404, 'NOT_FOUND', 'Review not found.');
     res.json({ ok: true });
   })
@@ -249,8 +264,16 @@ tutor.post(
   wrap(async (req, res) => {
     const week = req.params.week;
     if (!WEEK_RE.test(week)) return fail(res, 400, 'WEEK', 'Please choose a week.');
-    const col = collection();
-    const base = { kind: 'review', tutorId: req.user.id, week, status: 'draft' };
+    const col = collections().student;
+    const base = { tutorId: req.user.id, week, status: 'draft' };
+    const missingClass = await col.countDocuments({ ...base, className: { $in: ['', null] } });
+    if (missingClass) {
+      return res.status(409).json({
+        code: 'NEEDS_CLASS',
+        count: missingClass,
+        message: `${missingClass} review(s) have no class or grade. Please enter it before sending.`,
+      });
+    }
     const missing = await col.countDocuments({ ...base, studentUserId: null });
     if (missing) {
       return res.status(409).json({
@@ -277,7 +300,7 @@ app.get(
   auth('student'),
   wrap(async (req, res) => {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 8, 1), 30);
-    const q = { kind: 'review', status: 'published', studentUserId: req.user.id };
+    const q = { status: 'published', studentUserId: req.user.id };
     const before = parseCursor(req.query.before);
     const after = parseCursor(req.query.after);
     let sort = { week: -1, _id: -1 };
@@ -287,7 +310,7 @@ app.get(
       q.$or = [{ week: { $gt: after.week } }, { week: after.week, _id: { $gt: after.id } }];
       sort = { week: 1, _id: 1 };
     }
-    let docs = await collection().find(q).sort(sort).limit(limit + 1).toArray();
+    let docs = await collections().student.find(q).sort(sort).limit(limit + 1).toArray();
     const hasMore = docs.length > limit;
     docs = docs.slice(0, limit);
     if (after) docs.reverse();

@@ -27,7 +27,7 @@ Why: it is a general vision-language model (not a classic OCR engine), so it can
 ### Be honest about accuracy
 
 - **Handwriting is hard for every small local model.** Expect it to be useful as a *first draft*, not a final text. That is why the app makes the tutor review and correct every review before publishing.
-- Names are the weakest point (unfamiliar spellings). The script only auto-links a review to a student account when the name matches **exactly**; otherwise the tutor picks the student in the app.
+- Student usernames are the key matching field. The script auto-links a review when the username written on the sheet matches a student login username (case-insensitive); otherwise the tutor picks the student in the app. The class/grade (for example `8` or `12`) is stored on the review.
 - Accuracy depends more on photo quality than on the model: flat page, good light, no shadows, the whole sheet in frame, one sheet per photo.
 - I have not run this model on your sheets. Before relying on it, test 5-10 real sheets with `--dry-run` and compare with Gemini on the same photos. If local quality is not acceptable, switch to `gemini` with one line in `.env`.
 
@@ -76,7 +76,7 @@ Privacy: photos of children's feedback sheets are sent to Google. Check that thi
 
 ## How the script integrates the model
 
-`ocr.py` has one function, `extract(image_bytes)`. It rotates the photo upright (EXIF), shrinks it to `OCR_MAX_SIDE`, sends it with a fixed prompt asking for `{"reviews":[{"student","class","review"}]}`, and parses the answer. Gemini is called with `responseMimeType: application/json`; Ollama with `format: json`. The raw model output is stored as a `rawtext` document so you can always see what the model said. To add another model, add a `_yourmodel(jpeg) -> str` function and register it in `extract()`.
+`ocr.py` has one function, `extract(image_bytes)`. It rotates the photo upright (EXIF), shrinks it to `OCR_MAX_SIDE`, sends it with a fixed prompt asking for `{"reviews":[{"username","class","review"}]}`, and parses the answer. Gemini is called with `responseMimeType: application/json`; Ollama with `format: json`. Raw model text is used only while processing and is not stored. Reviews go into the `student` collection and uploaded photos are read from the `tutor` collection; retry keys prevent duplicate reviews if a run stops before photo cleanup. To add another model, add a `_yourmodel(jpeg) -> str` function and register it in `extract()`.
 
 ## Weekly use
 
@@ -84,9 +84,9 @@ Privacy: photos of children's feedback sheets are sent to Google. Check that thi
 cd C:\Users\fchri\Desktop\Project\admin
 .\.venv\Scripts\Activate.ps1
 python process_week.py --dry-run          # look first
-python process_week.py                    # real run; deletes each photo after saving its text
+python process_week.py                    # real run; deletes each photo after saving its reviews
 python process_week.py --week 2026-11-30  # one week only
-python process_week.py --keep-images      # save text but keep the photos
+python process_week.py --keep-images      # save reviews but keep the photos
 ```
 
 Failed photos stay in the database; run the script again to retry them.

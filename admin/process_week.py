@@ -1,19 +1,19 @@
-"""Weekly job: pending photos -> raw text + draft reviews, then delete each photo.
+"""Weekly job: pending tutor photos -> student review drafts, then delete each photo.
 
   python process_week.py                    process every pending photo
   python process_week.py --week 2026-11-30  only that week (Monday date)
   python process_week.py --dry-run          run the model, print results, change nothing
   python process_week.py --keep-images      store results but do not delete photos
 
-A photo is deleted only after its raw text and reviews are read back from the database.
-Failed photos stay in place; just run the script again.
+Reviews are matched to login accounts by the username written on the sheet. A unique
+source-image/review index makes retries safe if processing stops before photo cleanup.
 """
 import argparse
 import datetime as dt
 import re
 import sys
 
-from common import get_collection
+from common import get_collections
 from ocr import OcrError, extract
 
 
@@ -30,81 +30,73 @@ def main() -> int:
     if args.week and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.week):
         sys.exit("--week must look like 2026-11-30")
 
-    col = get_collection()
-    query = {"kind": "image", "status": "pending"}
+    cols = get_collections()
+    query = {"status": "pending"}
     if args.week:
         query["week"] = args.week
-    # Don't pull image bytes into the listing; fetch each one when its turn comes.
-    pending = list(col.find(query, {"data": 0}).sort("createdAt", 1))
+    pending = list(cols["tutor"].find(query, {"data": 0}).sort("createdAt", 1))
     print(f"{len(pending)} pending photo(s){' (dry run)' if args.dry_run else ''}")
     if not pending:
         return 0
 
     students = {
-        norm(u.get("displayName", u["username"])): u["_id"]
-        for u in col.find({"kind": "user", "role": "student"})
+        norm(u["username"]): u
+        for u in cols["login"].find({"role": "student"}, {"username": 1, "displayName": 1})
     }
     ok = failed = 0
 
     for i, meta in enumerate(pending, 1):
         label = f"[{i}/{len(pending)}] {meta['week']} {meta['_id']}"
         try:
-            # Already processed in an earlier run that crashed before deleting the photo.
-            done = col.find_one({"kind": "rawtext", "imageId": meta["_id"]}, {"_id": 1})
-            if done and not args.dry_run:
-                print(f"{label}: already stored, just cleaning up")
-                if not args.keep_images:
-                    col.delete_one({"_id": meta["_id"], "kind": "image"})
-                ok += 1
-                continue
-
-            doc = col.find_one({"_id": meta["_id"]})
-            raw, reviews, provider = extract(bytes(doc["data"]))
+            doc = cols["tutor"].find_one({"_id": meta["_id"]})
+            _, reviews, provider = extract(bytes(doc["data"]))
 
             if args.dry_run:
                 print(f"{label}: {len(reviews)} review(s)")
-                for r in reviews:
-                    print(f"   - {r['student'] or '(no name)'} | {r['class']} | {r['review'][:100]}")
+                for review in reviews:
+                    print(
+                        f"   - {review['username'] or '(username missing)'} | "
+                        f"Class {review['class'] or '(missing)'} | {review['review'][:100]}"
+                    )
                 ok += 1
                 continue
 
             now = dt.datetime.now(dt.timezone.utc)
-            raw_id = col.insert_one(
-                {
-                    "kind": "rawtext",
-                    "imageId": meta["_id"],
+            for index, review in enumerate(reviews):
+                username = norm(review["username"])
+                account = students.get(username)
+                fields = {
                     "tutorId": meta["tutorId"],
                     "week": meta["week"],
-                    "provider": provider,
-                    "text": raw,
-                    "createdAt": now,
-                }
-            ).inserted_id
-            drafts = [
-                {
-                    "kind": "review",
-                    "tutorId": meta["tutorId"],
-                    "week": meta["week"],
-                    "rawtextId": raw_id,
-                    "studentName": r["student"] or "(name missing)",
-                    "className": r["class"],
-                    "text": r["review"],
-                    "studentUserId": students.get(norm(r["student"])),  # exact name match, else tutor picks
+                    "studentUsername": username,
+                    "studentName": account.get("displayName", username) if account else username,
+                    "className": review["class"],
+                    "text": review["review"],
+                    "studentUserId": account["_id"] if account else None,
                     "status": "draft",
                     "source": "ocr",
-                    "createdAt": now,
+                    "ocrProvider": provider,
+                    "sourceImageId": meta["_id"],
+                    "sourceReviewIndex": index,
+                    "updatedAt": now,
                 }
-                for r in reviews
-            ]
-            col.insert_many(drafts)
+                cols["student"].update_one(
+                    {"sourceImageId": meta["_id"], "sourceReviewIndex": index},
+                    {"$setOnInsert": {**fields, "createdAt": now}},
+                    upsert=True,
+                )
 
-            # Read back before deleting anything.
-            stored = col.count_documents({"kind": "review", "rawtextId": raw_id})
-            if stored != len(drafts) or not col.find_one({"_id": raw_id}):
-                raise RuntimeError("read-back check failed; photo kept")
-            if not args.keep_images:
-                col.delete_one({"_id": meta["_id"], "kind": "image"})
-            print(f"{label}: saved {stored} review(s){'' if not args.keep_images else ' (photo kept)'}")
+            stored = cols["student"].count_documents({"sourceImageId": meta["_id"]})
+            if stored != len(reviews):
+                raise RuntimeError("review read-back check failed; photo kept")
+            if args.keep_images:
+                cols["tutor"].update_one(
+                    {"_id": meta["_id"]},
+                    {"$set": {"status": "processed", "processedAt": now}},
+                )
+            else:
+                cols["tutor"].delete_one({"_id": meta["_id"]})
+            print(f"{label}: saved {stored} review(s){' (photo kept)' if args.keep_images else ''}")
             ok += 1
         except (OcrError, RuntimeError, KeyError) as e:
             failed += 1

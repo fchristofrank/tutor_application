@@ -20,7 +20,7 @@ Project/
  Tutor app ──photos──►┐                         ┌──► Student app (feed)
                       ▼                         │
                   Backend API  ◄──────────────► MongoDB Atlas
-                      ▲   (Tutorial.FranklinClasses, one collection)
+                      ▲   (Tutorial.login / student / tutor)
  Tutor app ◄─reviews──┘                         ▲
                                                 │ direct (pymongo)
                                   Admin scripts on a local PC (Fri)
@@ -28,14 +28,15 @@ Project/
                                   └─ create/reset logins
 ```
 
-One collection, `kind` field:
+The backend and admin scripts use separate MongoDB collections:
 
-| kind | Key fields |
+| Collection | Contents |
 |---|---|
-| `user` | `username`, `passwordHash` (bcrypt), `role` (tutor/student), `displayName`, `tokenVersion` |
-| `image` | `week`, `tutorId`, `clientId` (retry-safe), `data` (JPEG bytes), `status: pending` |
-| `rawtext` | `imageId`, `week`, `provider`, `text` (raw model output) |
-| `review` | `week`, `studentName`, `className`, `text`, `studentUserId`, `status` draft/published, `rawtextId`, `source` ocr/manual |
+| `login` | Login accounts only: `username`, `passwordHash` (bcrypt), `role` (tutor/student), `displayName`, `tokenVersion` |
+| `student` | Reviews only: `studentUsername`, `studentUserId` (login account ID), `className` (grade, e.g. `8` or `12`), `text`, week, tutor, status and OCR/manual source |
+| `tutor` | Tutor-uploaded photos: week, `tutorId`, retry-safe `clientId`, JPEG bytes and processing status |
+
+On paper, tutors write the student's login username, class/grade and review. OCR matches the username (case-insensitive) to `login.username`, stores that account's ID in the review, and keeps the class/grade with the review. Unmatched usernames remain drafts for the tutor to assign in the tutor app. OCR output is not kept as a separate record; review source-image/index fields make retries idempotent. Existing single-collection data can be copied with `admin/migrate_collections.py`; that migration leaves the legacy collection unchanged.
 
 A **week** is the Monday's date (`2026-11-30`).
 
@@ -44,11 +45,12 @@ API summary: `POST /api/auth/login`; tutor: `POST /api/tutor/images`, `GET /summ
 ## Setup order
 
 1. **Toolchain** (only needed to build APKs locally): [SETUP_ENVIRONMENT.md](SETUP_ENVIRONMENT.md) steps 1-3. Or skip it and use GitHub Actions (step 8).
-2. **MongoDB Atlas** user + network access, then **backend**: `backend/.env` from `.env.example`, `npm install`, `npm start`; deploy over HTTPS (step 9).
-3. **Admin**: `cd admin; python -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements.txt`; `.env` from `.env.example`; pick an OCR model ([admin/OCR_SETUP.md](admin/OCR_SETUP.md)).
-4. **Create logins**: `python manage_users.py create --role tutor ...` and one per student. *Display name of a student account = the name as written on the sheets*, so drafts link to accounts automatically.
-5. **Configure apps**: set `apiBaseUrl` in `tutor_app/src/config.js` and `student_app/src/config.js`.
-6. **Build APKs**: `build-all.bat` (or `npm run apk` in each app, or GitHub Actions). Install them on phones.
+2. **MongoDB Atlas** user + network access, then configure the backend `.env` with the three collection names from `backend/.env.example`, install dependencies and deploy over HTTPS (step 9).
+3. **Admin**: set up the Python environment and configure `admin/.env` from `.env.example` with the same database and collection names; pick an OCR model ([admin/OCR_SETUP.md](admin/OCR_SETUP.md)).
+4. **Migrate existing data**, if upgrading from the old `FranklinClasses` collection: run `python migrate_collections.py --dry-run`, review the counts, then `python migrate_collections.py --confirm`. The old collection is not modified.
+5. **Create logins**: `python manage_users.py create --role tutor ...` and one per student. The student's login `--username` must be exactly the username tutors will write on the sheets; account matching uses that username, not the display name.
+6. **Configure apps**: set `apiBaseUrl` in `tutor_app/src/config.js` and `student_app/src/config.js`.
+7. **Build APKs**: `build-all.bat` (or `npm run apk` in each app, or GitHub Actions). Install them on phones.
 
 ## Demo data
 
@@ -78,10 +80,10 @@ It creates current-week tutor drafts (one intentionally unassigned, so assigning
    ```powershell
    cd admin; .\.venv\Scripts\Activate.ps1
    python process_week.py --dry-run     # optional preview, saves nothing
-   python process_week.py               # saves raw text + draft reviews, then deletes each photo
+   python process_week.py               # saves draft reviews, then deletes each photo
    ```
-   Flags: `--week 2026-11-30`, `--dry-run`, `--keep-images`. A photo is deleted only after its text is read back from the database; failures keep the photo, so just re-run.
-3. The tutor opens button 2, picks the week, fixes names/classes/text, chooses the student account where it was not auto-matched, adds missed reviews, deletes wrong ones, then taps **Send to students**. Publishing is blocked (with a plain explanation) while any draft has no student account.
+   Flags: `--week 2026-11-30`, `--dry-run`, `--keep-images`. A photo is deleted only after all reviews are read back from the student collection; failures keep the photo, so just re-run safely.
+3. The tutor opens button 2, picks the week, fixes usernames/classes/review text, chooses the student account where it was not auto-matched, adds missed reviews, deletes wrong ones, then taps **Send to students**. Publishing is blocked while any draft has no student account or class/grade.
 4. Students open their app and see the new review. Pull down to refresh; scroll down for earlier weeks.
 
 ## Configuration
@@ -107,26 +109,23 @@ Instagram-inspired: gradient logo, avatar ring with initials, class and week as 
 
 | Check | Result |
 |---|---|
-| `node --check` on backend, apps' JS | passed |
-| `npm install` backend; `bcrypt` loads and hashes on Node 24 | passed |
+| Backend `npm run check` | passed after collection split |
 | `vite build` for tutor_app and student_app | passed |
-| `npx cap add android` + `cap sync android` for both | passed (Android projects generated; plugins found: camera + preferences for tutor, preferences for student) |
-| `prepare-android.mjs` result | app id, label, INTERNET/CAMERA permissions and release-signing hook verified by reading generated files |
-| `python -m py_compile` on admin scripts; `pip install -r requirements.txt`; imports | passed |
-| OCR JSON parser on sample model outputs (fenced JSON, chatty prefix) | passed |
+| Admin Python compilation and CLI help | passed |
+| OCR parser username/class cases | passed |
+| `build-all.bat` | both debug APKs built successfully |
 
 ## Assumptions and things I could not verify
 
-- **No APK was built.** This machine has no JDK or Android SDK, and I did not install them. `dist/` is empty. The Gradle path (`npm run apk`, the `.bat` files, the GitHub Actions workflow) is written to Capacitor 6's documented requirements (JDK 17, Gradle 8.2.1, android-34) but has **never been run**. Expect to possibly fix a small thing on the first build; the troubleshooting table covers the likely ones.
-- **Backend never ran against MongoDB.** Only syntax and dependency loading were checked. No Atlas credentials were available. Index creation, login, upload, publish and feed queries are untested end to end; I read them carefully but a first-run bug is plausible.
-- **App UI never ran on a device or against the API.** It compiles and bundles; behaviour of the camera, photo picker, permission prompts, pull-to-refresh and WebView CORS on a real phone is unverified.
+- **MongoDB workflows were not run against Atlas.** Index creation, login, upload, migration, publish and feed queries still need a live integration check after configuring the new collection names.
+- **App UI was not run on a device against the API.** Camera, photo picker, permission prompts, pull-to-refresh and WebView CORS on a real phone remain unverified.
 - **OCR accuracy unknown.** I did not run Qwen2.5-VL or Gemini on real handwriting. The model comparison in `OCR_SETUP.md` is my general assessment, not a measurement. Test 5-10 real sheets with `--dry-run`.
 - Package versions are pinned at releases I verified exist on npm / pip (Capacitor 6.2.4, Vite 5.4.21, Express 4.21.2, Mongo driver 6.12.0, multer 2.0.2...). I did not run `npm audit`; newer majors exist for some.
 - `cmdline-tools` download file name changes over time; the guide tells you to take the current link from Google's page.
-- Capacitor 6 chosen over 7 only because 7 needs JDK 21 and you asked for JDK 17.
-- Single-collection design stores photos as binary in MongoDB: Atlas free tier is 512 MB, so ~1000+ shrunk photos; photos are deleted after OCR, so this is fine for weekly use.
+- Capacitor 6 chosen over 7 because 7 needs JDK 21; these APKs were built with JDK 17.
+- Tutor photos are stored as binary in the dedicated `tutor` collection until OCR succeeds; photos are deleted after review read-back, so storage use stays limited.
 - One tutor account is assumed (reviews and photos are scoped per tutor, so several would not see each other's, but there is no shared view).
-- Student names are matched to accounts only by exact (case/space-insensitive) name; everything else the tutor assigns by hand.
+- Student review matching uses the username written on the sheet (case-insensitive); unmatched usernames are assigned by the tutor before publishing.
 - Android back-button exit and app-resume behaviour use Capacitor defaults.
 - `Project\Project` (an empty folder that already existed) was left alone.
 #   t u t o r _ a p p l i c a t i o n  

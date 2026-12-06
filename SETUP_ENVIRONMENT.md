@@ -2,7 +2,7 @@
 
 Windows 10/11, nothing installed, **no Android Studio**. Commands are for **PowerShell** (not cmd).
 
-> Status: I could not build APKs on the machine where this was written (no JDK / Android SDK there). Everything up to `cap sync` was run; the Gradle steps (5-7) follow Capacitor 6's documented requirements but are **untested here**. The GitHub Actions path (step 8) is the zero-install fallback, also untested until you run it.
+> Build status: `build-all.bat` has now completed successfully in this workspace with JDK 17 and Android SDK 34. It generated `dist\tutor_app.apk` and `dist\student_app.apk`. GitHub Actions remains an alternative build path.
 
 ## Versions chosen (and why)
 
@@ -232,10 +232,21 @@ Expected: `API listening on :3000`. Check `http://localhost:3000/health` shows `
 
 1. Push the repo to GitHub (step 8). New > Web Service > connect repo.
 2. Root directory `backend`, build command `npm install`, start command `npm start`, Node 20+.
-3. Environment: `MONGODB_URI`, `MONGODB_DB=Tutorial`, `MONGODB_COLLECTION=FranklinClasses`, `JWT_SECRET`, `CORS_ORIGINS` (default list works for the apps), `TRUST_PROXY=1`.
+3. Environment: `MONGODB_URI`, `MONGODB_DB=Tutorial`, `MONGODB_LOGIN_COLLECTION=login`, `MONGODB_STUDENT_COLLECTION=student`, `MONGODB_TUTOR_COLLECTION=tutor`, `JWT_SECRET`, `CORS_ORIGINS` (default list works for the apps), `TRUST_PROXY=1`.
 4. Render gives an `https://<name>.onrender.com` URL: that is your `apiBaseUrl`. HTTPS is provided. Railway, Fly.io, Koyeb etc. work the same way (any Node host).
 
 **Free-tier cold starts:** free instances sleep after ~15 minutes idle; the first request can take 30-60 s. The apps' 20 s normal timeout will show "taking too long, try again", and the second tap works. For the tutor on a Friday call, either open the `/health` URL in a browser a minute before, set `timeoutMs` to `60000` in the tutor `config.js`, or use a paid/always-on tier.
+
+**Existing database migration** (run once from the admin machine if moving from the old single collection):
+
+```powershell
+cd C:\Users\fchri\Desktop\Project\admin
+.\.venv\Scripts\Activate.ps1
+python migrate_collections.py --dry-run
+python migrate_collections.py --confirm
+```
+
+In `admin/.env`, set the same three collection names as the backend plus `MONGODB_LEGACY_COLLECTION=FranklinClasses`. The migration copies users to `login`, reviews to `student`, and photos to `tutor`; it does not change or delete anything in `FranklinClasses`. Re-running it skips records already copied.
 
 **First logins** (admin machine):
 
@@ -248,6 +259,8 @@ copy .env.example .env     # edit
 python manage_users.py create --role tutor --username asha --name "Mrs Asha"
 python manage_users.py create --role student --username ravi01 --name "Ravi Kumar"
 ```
+
+The student login username must match the username tutors write on review sheets. The sheet's class/grade (for example `8` or `12`) is saved with each review and is separate from the login username.
 
 ## 10. Android specifics
 

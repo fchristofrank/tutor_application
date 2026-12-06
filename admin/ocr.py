@@ -10,9 +10,9 @@ from PIL import Image, ImageOps
 
 PROMPT = """This is a photo of a tutor's weekly feedback sheet. It contains feedback for one or more students.
 Return ONLY a JSON object of this exact shape:
-{"reviews": [{"student": "<student name>", "class": "<class/subject/level if written, else empty string>", "review": "<the feedback text, transcribed faithfully>"}]}
-Rules: one entry per student; keep the original wording and language; do not invent or summarise;
-if a word is unreadable write [illegible]; if the sheet has no student name use an empty string."""
+{"reviews": [{"username": "<student account username>", "class": "<class or grade, e.g. 8 or 12>", "review": "<the feedback text, transcribed faithfully>"}]}
+Rules: read the student's username exactly as written; one entry per student; keep the original wording and language;
+do not invent or summarise; if a word is unreadable write [illegible]; if username or class is missing use an empty string."""
 
 
 class OcrError(Exception):
@@ -51,7 +51,9 @@ def _parse(raw: str) -> list[dict]:
         if review:
             out.append(
                 {
-                    "student": str(it.get("student", "")).strip(),
+                    "username": str(
+                        it.get("username", it.get("user_name", it.get("student_username", it.get("student", ""))))
+                    ).strip(),
                     "class": str(it.get("class", "")).strip(),
                     "review": review,
                 }
