@@ -15,7 +15,7 @@ from pymongo import ReturnDocument
 from common import get_collections
 
 SEED_KEY = "tutor-review-demo-v1"
-DEMO_PASSWORD = "DemoPass123!"
+DEMO_PASSWORD = "test123!"
 USERS = (
     {"seedId": "tutor", "username": "demo_tutor", "displayName": "Demo Tutor", "role": "tutor"},
     {"seedId": "student-ravi", "username": "demo_ravi", "displayName": "Ravi Kumar", "role": "student"},
@@ -116,9 +116,9 @@ def main() -> int:
                 "$set": {
                     **user,
                     "passwordHash": bcrypt.hashpw(DEMO_PASSWORD.encode(), bcrypt.gensalt(10)).decode(),
-                    "tokenVersion": 0,
                     "updatedAt": now,
                 },
+                "$inc": {"tokenVersion": 1},
                 "$setOnInsert": {"seedKey": SEED_KEY, "createdAt": now},
             },
             upsert=True,

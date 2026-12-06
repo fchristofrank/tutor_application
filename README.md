@@ -54,6 +54,26 @@ API summary: `POST /api/auth/login`; tutor: `POST /api/tutor/images`, `GET /summ
 
 ## Demo data
 
+To create just the three requested test logins and ensure the `login`, `student`, and `tutor`
+collections exist:
+
+```powershell
+cd admin
+.\.venv\Scripts\Activate.ps1
+python create_demo_accounts.py --confirm
+```
+
+The script is safe to rerun and will not replace an unrelated account with the same username.
+All three test accounts use `test123!`:
+
+| Role | Username | Display name |
+|---|---|---|
+| Tutor | `demo_tutor` | Demo Tutor |
+| Student | `karthik_8` | Karthik (Standard 8) |
+| Student | `christo_12` | Christo (Standard 12) |
+
+This password is for testing only; change it before using these accounts outside a private test database.
+
 To create demo tutor and student accounts plus test reviews in the configured MongoDB database:
 
 ```powershell
@@ -62,7 +82,7 @@ cd admin
 python seed_mock_data.py --confirm
 ```
 
-The script is safe to rerun: it refreshes only its marked demo records and refuses to replace an existing non-demo account with one of its demo usernames. All demo accounts use password `DemoPass123!`:
+The script is safe to rerun: it refreshes only its marked demo records and refuses to replace an existing non-demo account with one of its demo usernames. All demo accounts use password `test123!`:
 
 | Role | Username |
 |---|---|
