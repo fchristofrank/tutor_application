@@ -8,10 +8,16 @@ export function h(tag, props = {}, ...kids) {
     else if (k === 'value' || k === 'disabled' || k === 'selected') el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat(Infinity)) {
-    if (kid == null || kid === false) continue;
-    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
-  }
+  const append = (kid) => {
+    if (kid == null || kid === false) return;
+    if (Array.isArray(kid)) return kid.forEach(append);
+    el.appendChild(
+      typeof kid === 'object' && typeof kid.nodeType === 'number'
+        ? kid
+        : document.createTextNode(String(kid))
+    );
+  };
+  kids.forEach(append);
   return el;
 }
 
