@@ -8,10 +8,10 @@ export default {
   apkName: 'tutor_app', // file name in dist/
 
   // Backend URL, no trailing slash. Use https:// in production.
-  apiBaseUrl: 'http://localhost:3000',
+  apiBaseUrl: 'https://tutor-application-jjcy.onrender.com',
   // Only for testing against http://192.168.x.x on a phone: set 'http' and true. Never ship that.
-  androidScheme: 'http',
-  allowCleartext: true,
+  androidScheme: 'https',
+  allowCleartext: false,
   usesCamera: true,
 
   colors: {

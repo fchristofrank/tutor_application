@@ -50,6 +50,27 @@ API summary: `POST /api/auth/login`; tutor: `POST /api/tutor/images`, `GET /summ
 5. **Configure apps**: set `apiBaseUrl` in `tutor_app/src/config.js` and `student_app/src/config.js`.
 6. **Build APKs**: `build-all.bat` (or `npm run apk` in each app, or GitHub Actions). Install them on phones.
 
+## Demo data
+
+To create demo tutor and student accounts plus test reviews in the configured MongoDB database:
+
+```powershell
+cd admin
+.\.venv\Scripts\Activate.ps1
+python seed_mock_data.py --confirm
+```
+
+The script is safe to rerun: it refreshes only its marked demo records and refuses to replace an existing non-demo account with one of its demo usernames. All demo accounts use password `DemoPass123!`:
+
+| Role | Username |
+|---|---|
+| Tutor | `demo_tutor` |
+| Student | `demo_ravi` |
+| Student | `demo_asha` |
+| Student | `demo_leo` |
+
+It creates current-week tutor drafts (one intentionally unassigned, so assigning it is required before publishing) and published reviews in the previous three weeks for students to browse. These are sample/manual reviews, not OCR output.
+
 ## Weekly workflow
 
 1. During the week the tutor sends photos (home screen button 1), choosing the week.
